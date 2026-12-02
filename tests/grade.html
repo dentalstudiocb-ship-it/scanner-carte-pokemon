@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banco prova pre-grading</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f6f4; --card:#fff; --ink:#1b1c1f; --mut:#6a6d75; --line:#dcdcd6; --ok:#17794a; --bad:#b3261e; --warn:#96620a; --acc:#2456c9; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#131417; --card:#1c1e22; --ink:#ecedf0; --mut:#9a9da6; --line:#30333a; --ok:#5fd09a; --bad:#ff8a80; --warn:#f0c060; --acc:#8fb0ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px 16px 60px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:26px 0 8px; }
+  .mut { color:var(--mut); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  #status { margin:10px 0; padding:10px 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+  #bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; } #bar i { display:block; height:100%; width:0; background:var(--acc); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .box b { display:block; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin-bottom:4px; }
+  .box div { font-variant-numeric:tabular-nums; }
+  .wrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  th, td { padding:5px 8px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; vertical-align:top; }
+  th { position:sticky; top:0; background:var(--card); color:var(--mut); font-weight:600; }
+  td a { color:var(--acc); text-decoration:none; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:480px; font-size:12px; }
+  button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+</style>
+</head>
+<body>
+<h1>Banco prova pre-grading</h1>
+<div class="mut">Foto sintetiche con difetti noti (<code>tests/grade/manifest.json</code>) contro <code>window.CardGrade</code>.
+  Parametri: <code>?set=A,B</code> <code>?limit=N</code> <code>?file=testo</code> <code>?thr=9.5</code> (sotto questo voto un angolo/bordo/superficie conta come "segnalato") <code>?timeout=30000</code> <code>?engine=../grade.js</code></div>
+<div id="status">Avvio…<div id="bar"><i></i></div></div>
+<div><button id="dl" disabled>Scarica risultati (JSON)</button></div>
+<h2>Riepilogo</h2>
+<div id="cards" class="grid"></div>
+<h2>Dettaglio per foto</h2>
+<div class="wrap"><table id="tbl"><thead><tr>
+  <th>#</th><th>file</th><th>set</th><th>lato</th><th>esito</th><th>problemi</th>
+  <th>centr. L/R (vero)</th><th>centr. T/B (vero)</th><th>metodo</th>
+  <th>angoli TL TR BR BL (vero)</th><th>bordi T R B L (mm veri)</th><th>superficie (graffi veri)</th>
+  <th>sub C/A/B/S</th><th>voto</th><th>ms</th>
+</tr></thead><tbody></tbody></table></div>
+<h2>Riepilogo completo (window.__gradeSummary)</h2>
+<pre id="json">—</pre>
+
+<script>
+"use strict";
+window.__gradeDone = false;
+window.__gradeResults = [];
+window.__gradeSummary = null;
+window.__gradeError = null;
+
+const Q = new URLSearchParams(location.search);
+const THR = parseFloat(Q.get("thr") || "9.5");
+const TIMEOUT = parseInt(Q.get("timeout") || "30000", 10);
+const CORNERS = ["TL", "TR", "BR", "BL"], SIDES = ["top", "right", "bottom", "left"], SUBS = ["centering", "corners", "edges", "surface"];
+const BAD_CODES = { blur: ["blur"], glare: ["glare"], small: ["small"], cropped: ["cropped", "nocard"], dark: ["dark"] };
+const $ = (s) => document.querySelector(s);
+const statusEl = $("#status");
+function setStatus(html, frac) {
+  statusEl.innerHTML = html + '<div id="bar"><i style="width:' + Math.round((frac || 0) * 100) + '%"></i></div>';
+}
+function loadScript(src) {
+  return new Promise((res) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s);
+  });
+}
+const num = (v) => (typeof v === "number" && isFinite(v)) ? v : null;
+const r1 = (v) => v == null ? null : Math.round(v * 10) / 10;
+const r2 = (v) => v == null ? null : Math.round(v * 100) / 100;
+function stats(a) {
+  a = a.filter((v) => v != null).slice().sort((x, y) => x - y);
+  if (!a.length) return { n: 0 };
+  const q = (p) => a[Math.min(a.length - 1, Math.max(0, Math.ceil(p * a.length) - 1))];
+  return { n: a.length, mean: r2(a.reduce((s, v) => s + v, 0) / a.length), median: r2(q(0.5)), p95: r2(q(0.95)), min: r2(a[0]), max: r2(a[a.length - 1]) };
+}
+const share = (k, n) => n ? r2(k / n) : null;
+function withTimeout(p, ms) {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error("timeout " + ms + " ms")), ms); })]).finally(() => clearTimeout(t));
+}
+async function loadCanvas(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth; c.height = img.naturalHeight;          // full resolution
+  c.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0);
+  return c;
+}
+function slimMarks(m) {
+  return Array.isArray(m) ? m.slice(0, 40).map((k) => ({ x: r1(k.x), y: r1(k.y), w: r1(k.w), h: r1(k.h), strength: r2(k.strength) })) : [];
+}
+function safeCombine(front, back) {
+  try {
+    const c = window.CardGrade.combine(front, back);
+    if (!c) return null;
+    return { score: num(c.score), psa: c.psa == null ? null : c.psa, psaRange: c.psaRange || null, sub: c.sub || null,
+             limiting: c.limiting == null ? null : c.limiting, confidence: num(c.confidence), reasons: c.reasons || null };
+  } catch (e) { return { error: String(e && e.message || e) }; }
+}
+
+// ---- one image -> row with raw numbers
+function makeRow(m, res, ms, error) {
+  const row = { file: m.file, set: m.set, side: m.side, cardId: m.cardId, group: m.group, borderless: !!m.borderless,
+                truth: m.truth, ms: Math.round(ms), error: error || null, ok: null, problems: [], centering: null,
+                corners: null, edges: null, surface: null, sub: null, pxPerMm: null, truthPxPerMm: m.photo && m.photo.pxPerMm, single: null };
+  if (!res) return row;
+  row.ok = res.ok === undefined ? null : !!res.ok;
+  row.problems = (res.problems || []).map((p) => ({ code: p.code, severity: p.severity, msg: p.msg }));
+  row.pxPerMm = num(res.pxPerMm);
+  const c = res.centering;
+  if (c) row.centering = { lr: c.lr || null, tb: c.tb || null, method: c.method || null, confidence: num(c.confidence), worst: num(c.worst), borders: c.borders || null };
+  if (Array.isArray(res.corners)) {
+    row.corners = {};
+    res.corners.forEach((k) => { row.corners[k.name] = { score: num(k.score), whitening: num(k.whitening) }; });
+  }
+  if (Array.isArray(res.edges)) {
+    row.edges = {};
+    res.edges.forEach((k) => { row.edges[k.name] = { score: num(k.score), nMarks: (k.marks || []).length, marks: slimMarks(k.marks) }; });
+  }
+  if (res.surface) row.surface = { score: num(res.surface.score), confidence: num(res.surface.confidence), nMarks: (res.surface.marks || []).length, marks: slimMarks(res.surface.marks) };
+  if (res.sub) row.sub = { centering: num(res.sub.centering), corners: num(res.sub.corners), edges: num(res.sub.edges), surface: num(res.sub.surface) };
+  // derived errors (percentage points on the first value of each pair)
+  if (row.centering && m.truth.lr && row.centering.lr) row.errLR = r2(Math.abs(row.centering.lr[0] - m.truth.lr[0]));
+  if (row.centering && m.truth.tb && row.centering.tb) row.errTB = r2(Math.abs(row.centering.tb[0] - m.truth.tb[0]));
+  if (m.truth.bad) {
+    const codes = row.problems.map((p) => p.code);
+    row.badRejected = row.ok === false;
+    row.badRightCode = BAD_CODES[m.truth.bad].some((k) => codes.includes(k));
+    row.badPass = row.badRejected || row.badRightCode;
+  }
+  return row;
+}
+
+function fmtPair(est, tru) {
+  const e = est ? r1(est[0]) + "/" + r1(est[1]) : "—";
+  return e + ' <span class="mut">(' + (tru ? r1(tru[0]) + "/" + r1(tru[1]) : "n.d.") + ")</span>";
+}
+function addTableRow(i, row) {
+  const tr = document.createElement("tr");
+  const t = row.truth;
+  const esito = row.error ? '<span class="bad">errore</span>' : row.ok === false ? '<span class="warn">rifiutata</span>' : '<span class="ok">ok</span>';
+  const corners = row.corners ? CORNERS.map((n) => {
+    const k = row.corners[n]; const s = k ? r1(k.score) : "—";
+    return (t.corners[n] > 0 ? "<b>" + s + "</b>" : s);
+  }).join(" ") + ' <span class="mut">(' + CORNERS.map((n) => t.corners[n] || 0).join(" ") + ")</span>" : "—";
+  const edges = row.edges ? SIDES.map((n) => {
+    const k = row.edges[n]; const s = k ? r1(k.score) : "—";
+    return (t.edges[n] > 0 ? "<b>" + s + "</b>" : s);
+  }).join(" ") + ' <span class="mut">(' + SIDES.map((n) => t.edges[n] || 0).join(" ") + ")</span>" : "—";
+  const surf = row.surface ? r1(row.surface.score) + " · " + row.surface.nMarks + ' segni <span class="mut">(' + t.scratches + ")</span>" : "—";
+  const sub = row.sub ? SUBS.map((n) => r1(row.sub[n])).join(" / ") : "—";
+  let extra = "";
+  if (t.bad) extra = ' <span class="' + (row.badPass ? "ok" : "bad") + '">[' + t.bad + (row.badPass ? " ✓" : " ✗") + "]</span>";
+  const cells = [i + 1, '<a href="grade/' + row.file + '" target="_blank">' + row.file + "</a>", row.set, row.side, esito + extra,
+    row.error ? '<span class="bad">' + row.error + "</span>" : (row.problems.map((p) => p.code + ":" + p.severity).join(", ") || "—"),
+    fmtPair(row.centering && row.centering.lr, t.lr) + (row.errLR != null ? ' <span class="' + (row.errLR <= 1.5 ? "ok" : "bad") + '">Δ' + row.errLR + "</span>" : ""),
+    fmtPair(row.centering && row.centering.tb, t.tb) + (row.errTB != null ? ' <span class="' + (row.errTB <= 1.5 ? "ok" : "bad") + '">Δ' + row.errTB + "</span>" : ""),
+    row.centering ? (row.centering.method || "—") : "—", corners, edges, surf, sub,
+    row.single && row.single.score != null ? r1(row.single.score) : "—", row.ms];
+  tr.innerHTML = cells.map((c) => "<td>" + c + "</td>").join("");
+  $("#tbl tbody").appendChild(tr);
+}
+
+// ---- summary
+function detection(rows, kind) {
+  // kind: "corners" (buckets by severity) or "edges" (buckets by damaged mm)
+  const names = kind === "corners" ? CORNERS : SIDES;
+  const bucketOf = kind === "corners"
+    ? (v) => v < 0.35 ? "light" : v < 0.65 ? "medium" : "heavy"
+    : (v) => v <= 5 ? "upTo5mm" : v <= 12 ? "upTo12mm" : "over12mm";
+  const out = { threshold: THR, damaged: {}, undamaged: { n: 0, flagged: 0, scores: [] } };
+  rows.forEach((r) => {
+    if (!r[kind]) return;
+    names.forEach((n) => {
+      const k = r[kind][n]; if (!k || k.score == null) return;
+      const tv = r.truth[kind][n] || 0, flagged = k.score < THR;
+      if (tv > 0) {
+        const b = out.damaged[bucketOf(tv)] || (out.damaged[bucketOf(tv)] = { n: 0, flagged: 0, scores: [], front: { n: 0, flagged: 0 }, back: { n: 0, flagged: 0 } });
+        b.n++; b.flagged += flagged; b.scores.push(k.score); b[r.side].n++; b[r.side].flagged += flagged;
+      } else { out.undamaged.n++; out.undamaged.flagged += flagged; out.undamaged.scores.push(k.score); }
+    });
+  });
+  Object.values(out.damaged).forEach((b) => {
+    b.recall = share(b.flagged, b.n); b.meanScore = stats(b.scores).mean; delete b.scores;
+    b.front.recall = share(b.front.flagged, b.front.n); b.back.recall = share(b.back.flagged, b.back.n);
+  });
+  out.undamaged.falseAlarmRate = share(out.undamaged.flagged, out.undamaged.n);
+  out.undamaged.meanScore = stats(out.undamaged.scores).mean; out.undamaged.minScore = stats(out.undamaged.scores).min; delete out.undamaged.scores;
+  return out;
+}
+function summarize(rows, pairs, meta) {
+  const S = { meta: meta, counts: {}, timingMs: stats(rows.map((r) => r.ms)) };
+  rows.forEach((r) => { S.counts[r.set] = (S.counts[r.set] || 0) + 1; });
+  S.errors = rows.filter((r) => r.error).map((r) => ({ file: r.file, error: r.error }));
+  const good = rows.filter((r) => !r.truth.bad);                    // photos that should be accepted
+  const usable = good.filter((r) => !r.error && r.ok !== false);
+  S.goodPhotos = { n: good.length, analysed: usable.length,
+    wronglyRejected: good.filter((r) => !r.error && r.ok === false).map((r) => ({ file: r.file, problems: r.problems.map((p) => p.code) })),
+    withWarnings: usable.filter((r) => r.problems.length).length };
+
+  // centering (borderless excluded)
+  S.centering = {};
+  ["front", "back"].forEach((side) => {
+    const rs = usable.filter((r) => r.side === side && !r.borderless && r.truth.lr);
+    const o = { n: rs.length, noEstimate: rs.filter((r) => r.errLR == null || r.errTB == null).length, methods: {} };
+    rs.forEach((r) => { const k = r.centering ? r.centering.method : "missing"; o.methods[k] = (o.methods[k] || 0) + 1; });
+    [["lr", "errLR"], ["tb", "errTB"]].forEach(([ax, key]) => {
+      const e = rs.map((r) => r[key]).filter((v) => v != null), st = stats(e);
+      o[ax] = { n: st.n, meanAbsErr: st.mean, p95AbsErr: st.p95, maxAbsErr: st.max, within1_5: share(e.filter((v) => v <= 1.5).length, e.length) };
+    });
+    const both = rs.filter((r) => r.errLR != null && r.errTB != null);
+    o.bothAxesWithin1_5 = share(both.filter((r) => r.errLR <= 1.5 && r.errTB <= 1.5).length, both.length);
+    const a = rs.filter((r) => r.set === "A" && r.errLR != null && r.errTB != null);     // the sweep only
+    o.setA = { n: a.length, meanAbsErrLR: stats(a.map((r) => r.errLR)).mean, meanAbsErrTB: stats(a.map((r) => r.errTB)).mean,
+               worst: a.slice().sort((x, y) => Math.max(y.errLR, y.errTB) - Math.max(x.errLR, x.errTB)).slice(0, 5).map((r) => ({ file: r.file, errLR: r.errLR, errTB: r.errTB })) };
+    S.centering[side] = o;
+  });
+  S.centering.borderless = usable.filter((r) => r.borderless).map((r) => ({ file: r.file, method: r.centering && r.centering.method, confidence: r.centering && r.centering.confidence, lr: r.centering && r.centering.lr, tb: r.centering && r.centering.tb }));
+  const sc = usable.filter((r) => r.pxPerMm && r.truthPxPerMm).map((r) => Math.abs(r.pxPerMm / r.truthPxPerMm - 1) * 100);
+  S.scalePctErr = stats(sc);
+
+  S.corners = detection(usable, "corners");
+  S.edges = detection(usable, "edges");
+
+  // surface
+  const sb = (r) => r.truth.scratches === 0 ? null : (r.truth.printLine && r.truth.scratches === 1) ? "printLineOnly" : r.truth.scratches === 1 ? "one" : r.truth.scratches <= 3 ? "twoOrThree" : "fourPlus";
+  S.surface = { threshold: THR, damaged: {}, clean: { n: 0, flagged: 0, withMarks: 0, scores: [] } };
+  usable.forEach((r) => {
+    if (!r.surface || r.surface.score == null) return;
+    const b = sb(r), flagged = r.surface.score < THR;
+    if (b) {
+      const o = S.surface.damaged[b] || (S.surface.damaged[b] = { n: 0, flagged: 0, withMarks: 0, scores: [] });
+      o.n++; o.flagged += flagged; o.withMarks += r.surface.nMarks > 0; o.scores.push(r.surface.score);
+    } else { const o = S.surface.clean; o.n++; o.flagged += flagged; o.withMarks += r.surface.nMarks > 0; o.scores.push(r.surface.score); }
+  });
+  let dn = 0, df = 0;
+  Object.values(S.surface.damaged).forEach((o) => { o.recall = share(o.flagged, o.n); o.meanScore = stats(o.scores).mean; delete o.scores; dn += o.n; df += o.flagged; });
+  S.surface.recallAll = share(df, dn);
+  S.surface.clean.falseAlarmRate = share(S.surface.clean.flagged, S.surface.clean.n);
+  S.surface.clean.meanScore = stats(S.surface.clean.scores).mean; S.surface.clean.minScore = stats(S.surface.clean.scores).min; delete S.surface.clean.scores;
+
+  // E: gem controls
+  const E = usable.filter((r) => r.set === "E");
+  S.setE = { n: E.length, sub: {}, combineScore: stats(E.map((r) => r.single && r.single.score)), scores: E.map((r) => r.single && r.single.score),
+             below9_5: E.filter((r) => r.single && r.single.score != null && r.single.score < 9.5).map((r) => ({ file: r.file, score: r.single.score, sub: r.sub, limiting: r.single.limiting })) };
+  SUBS.forEach((k) => {
+    const v = E.filter((r) => r.sub && !(k === "centering" && r.borderless)).map((r) => r.sub[k]);
+    S.setE.sub[k] = Object.assign(stats(v), { below9_5: v.filter((x) => x != null && x < 9.5).length });
+  });
+
+  // F: repeatability
+  S.setF = {};
+  const groups = {};
+  rows.filter((r) => r.set === "F").forEach((r) => { (groups[r.group] = groups[r.group] || []).push(r); });
+  const range = (a) => { a = a.filter((v) => v != null); return a.length ? r2(Math.max(...a) - Math.min(...a)) : null; };
+  Object.keys(groups).sort().forEach((g) => {
+    const rs = groups[g].filter((r) => !r.error && r.ok !== false);
+    const o = { n: groups[g].length, analysed: rs.length, range: {}, values: {} };
+    SUBS.forEach((k) => { const v = rs.map((r) => r.sub && r.sub[k]); o.range[k] = range(v); o.values[k] = v; });
+    const sc = rs.map((r) => r.single && r.single.score); o.range.score = range(sc); o.values.score = sc;
+    o.range.centeringLR = range(rs.map((r) => r.centering && r.centering.lr && r.centering.lr[0]));
+    o.range.centeringTB = range(rs.map((r) => r.centering && r.centering.tb && r.centering.tb[0]));
+    S.setF[g] = o;
+  });
+  const fr = Object.values(S.setF);
+  S.setFWorst = {}; SUBS.concat(["score"]).forEach((k) => { const v = fr.map((o) => o.range[k]).filter((x) => x != null); S.setFWorst[k] = v.length ? Math.max(...v) : null; });
+
+  // G: bad photos
+  const G = rows.filter((r) => r.truth.bad);
+  S.setG = { n: G.length, rejected: share(G.filter((r) => r.badRejected).length, G.length), rightCode: share(G.filter((r) => r.badRightCode).length, G.length),
+             pass: share(G.filter((r) => r.badPass).length, G.length), byKind: {}, missed: G.filter((r) => !r.badPass).map((r) => ({ file: r.file, expected: r.truth.bad, ok: r.ok, problems: r.problems.map((p) => p.code), error: r.error })) };
+  G.forEach((r) => { const o = S.setG.byKind[r.truth.bad] || (S.setG.byKind[r.truth.bad] = { n: 0, rejected: 0, rightCode: 0, pass: 0 }); o.n++; o.rejected += !!r.badRejected; o.rightCode += !!r.badRightCode; o.pass += !!r.badPass; });
+
+  // H: pairs
+  S.setH = { n: pairs.length, match: share(pairs.filter((p) => p.match).length, pairs.length), pairs: pairs };
+  return S;
+}
+function renderSummary(S) {
+  const pct = (v) => v == null ? "—" : Math.round(v * 100) + "%";
+  const box = (t, lines) => '<div class="box"><b>' + t + "</b>" + lines.map((l) => "<div>" + l + "</div>").join("") + "</div>";
+  const cen = (o) => o && o.n ? ["L/R: media " + o.lr.meanAbsErr + " · p95 " + o.lr.p95AbsErr + " · entro 1,5: " + pct(o.lr.within1_5),
+    "T/B: media " + o.tb.meanAbsErr + " · p95 " + o.tb.p95AbsErr + " · entro 1,5: " + pct(o.tb.within1_5), "n=" + o.n + " · senza stima: " + o.noEstimate] : ["nessun dato"];
+  const det = (d, order) => order.filter((k) => d.damaged[k]).map((k) => k + ": " + pct(d.damaged[k].recall) + " (n=" + d.damaged[k].n + ", voto medio " + d.damaged[k].meanScore + ")")
+    .concat(["falsi allarmi: " + pct(d.undamaged.falseAlarmRate) + " (n=" + d.undamaged.n + ")"]);
+  const html = [
+    box("Foto", [Object.keys(S.counts).sort().map((k) => k + ":" + S.counts[k]).join("  "), "buone analizzate: " + S.goodPhotos.analysed + "/" + S.goodPhotos.n,
+      "buone rifiutate per errore: " + S.goodPhotos.wronglyRejected.length, "errori/timeout: " + S.errors.length]),
+    box("Centratura fronte (punti %)", cen(S.centering.front)),
+    box("Centratura retro (punti %)", cen(S.centering.back)),
+    box("Angoli: trovati (voto < " + THR + ")", det(S.corners, ["light", "medium", "heavy"])),
+    box("Bordi: trovati (voto < " + THR + ")", det(S.edges, ["upTo5mm", "upTo12mm", "over12mm"])),
+    box("Superficie", ["graffi trovati: " + pct(S.surface.recallAll), "falsi allarmi: " + pct(S.surface.clean.falseAlarmRate) + " (n=" + S.surface.clean.n + ")"]),
+    box("E · carte perfette", ["voto: media " + S.setE.combineScore.mean + " · min " + S.setE.combineScore.min, "sotto 9,5: " + S.setE.below9_5.length + "/" + S.setE.n,
+      SUBS.map((k) => k.slice(0, 4) + " " + S.setE.sub[k].mean).join(" · ")]),
+    box("F · ripetibilità (max−min)", Object.keys(S.setF).map((g) => g + ": voto " + S.setF[g].range.score + " · C " + S.setF[g].range.centering + " A " + S.setF[g].range.corners + " B " + S.setF[g].range.edges + " S " + S.setF[g].range.surface)),
+    box("G · foto da rifiutare", ["rifiutate o avvisate col codice giusto: " + pct(S.setG.pass), "rifiutate: " + pct(S.setG.rejected) + " · codice giusto: " + pct(S.setG.rightCode)]
+      .concat(Object.keys(S.setG.byKind).map((k) => k + ": " + S.setG.byKind[k].pass + "/" + S.setG.byKind[k].n))),
+    box("H · area che limita il voto", ["corrette: " + pct(S.setH.match) + " (n=" + S.setH.n + ")"].concat(S.setH.pairs.map((p) => p.group + ": atteso " + p.expect + " → " + (p.limiting == null ? "—" : p.limiting)))),
+    box("Tempo per foto (ms)", ["media " + S.timingMs.mean + " · mediana " + S.timingMs.median, "p95 " + S.timingMs.p95 + " · max " + S.timingMs.max]),
+  ];
+  $("#cards").innerHTML = html.join("");
+  $("#json").textContent = JSON.stringify(S, null, 1);
+}
+
+// ---- main
+(async function main() {
+  const t0 = performance.now();
+  try {
+    const okFind = await loadScript("../cardfind.js");
+    const okGrade = await loadScript(Q.get("engine") || "../grade.js");      // ?engine=altro.js per provare un'altra versione
+    if (!okGrade || !window.CardGrade || typeof window.CardGrade.analyze !== "function") {
+      const why = !okGrade ? "grade.js non trovato" : "grade.js caricato ma window.CardGrade.analyze non esiste";
+      window.__gradeError = why;
+      window.__gradeSummary = { error: why, cardfindLoaded: okFind && !!window.CardFind };
+      window.__gradeDone = true;
+      setStatus('<b class="bad">' + why + "</b> — il motore (<code>../grade.js</code>) non è disponibile: nessuna foto analizzata." +
+        (okFind ? "" : ' <span class="warn">Anche cardfind.js non è stato caricato.</span>'), 0);
+      $("#json").textContent = JSON.stringify(window.__gradeSummary, null, 1);
+      return;
+    }
+    let manifest;
+    try {
+      const r = await fetch("grade/manifest.json", { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      manifest = await r.json();
+    } catch (e) {
+      throw new Error("manifest tests/grade/manifest.json non leggibile (" + e.message + "): esegui python -I tools/make_test_grade.py");
+    }
+    const sets = (Q.get("set") || "").toUpperCase().split(",").filter(Boolean);
+    const fileQ = Q.get("file");
+    let list = manifest.filter((m) => (!sets.length || sets.includes(m.set)) && (!fileQ || m.file.includes(fileQ)));
+    const limit = parseInt(Q.get("limit") || "0", 10);
+    if (limit > 0) list = list.slice(0, limit);
+
+    const keep = {};                               // full analyze results needed for the front+back pairs (set H)
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      setStatus("Analisi " + (i + 1) + " / " + list.length + " · <code>" + m.file + "</code>", i / list.length);
+      let res = null, err = null, ms = 0;
+      try {
+        const canvas = await loadCanvas("grade/" + m.file);
+        await new Promise((r) => setTimeout(r, 0));          // let the page paint
+        const t = performance.now();
+        try { res = await withTimeout(Promise.resolve().then(() => window.CardGrade.analyze(canvas, { side: m.side })), TIMEOUT); }
+        finally { ms = performance.now() - t; }
+        canvas.width = canvas.height = 0;
+      } catch (e) { err = String(e && e.message || e); }
+      const row = makeRow(m, res, ms, err);
+      if (res && !err) {
+        row.single = m.side === "front" ? safeCombine(res, null) : safeCombine(null, res);
+        if (m.set === "H") (keep[m.group] = keep[m.group] || {})[m.side] = { res: res, expect: m.truth.expectLimiting, file: m.file };
+      }
+      window.__gradeResults.push(row);
+      addTableRow(i, row);
+    }
+    const pairs = Object.keys(keep).sort().map((g) => {
+      const p = keep[g];
+      const expect = (p.front || p.back).expect;
+      if (!p.front || !p.back) return { group: g, expect: expect, limiting: null, match: false, note: "coppia incompleta" };
+      const c = safeCombine(p.front.res, p.back.res) || {};
+      const lim = c.limiting == null ? null : c.limiting;
+      const txt = (Array.isArray(lim) ? lim.join(",") : String(lim == null ? "" : lim)).toLowerCase();
+      return { group: g, expect: expect, limiting: lim, match: txt.indexOf(expect) >= 0, score: c.score, psa: c.psa, psaRange: c.psaRange, sub: c.sub, error: c.error || null };
+    });
+    const S = summarize(window.__gradeResults, pairs, { images: list.length, sets: sets, limit: limit || null, flagThreshold: THR, timeoutMs: TIMEOUT,
+      totalSeconds: Math.round((performance.now() - t0) / 1000), userAgent: navigator.userAgent });
+    window.__gradeSummary = S;
+    renderSummary(S);
+    setStatus('<b class="ok">Finito</b> · ' + list.length + " foto in " + S.meta.totalSeconds + " s · errori/timeout: " + S.errors.length, 1);
+    $("#dl").disabled = false;
+    $("#dl").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ summary: S, results: window.__gradeResults }, null, 1)], { type: "application/json" }));
+      a.download = "grade-results.json"; a.click();
+    };
+  } catch (e) {
+    window.__gradeError = String(e && e.message || e);
+    window.__gradeSummary = { error: window.__gradeError, partialResults: window.__gradeResults.length };
+    setStatus('<b class="bad">Errore</b> · ' + window.__gradeError, 0);
+    $("#json").textContent = JSON.stringify(window.__gradeSummary, null, 1);
+  } finally {
+    window.__gradeDone = true;
+  }
+})();
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
-<meta name="db-version" content="5">
+<meta name="db-version" content="6">
 <title>Scanner Carte Pokémon</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -117,7 +117,7 @@ td.r,th.r{text-align:right}
 </head>
 <body>
 <header>
-  <div class="logo"></div><h1>Scanner Carte</h1><span class="pill" id="verTag" style="font-size:10px">v17</span>
+  <div class="logo"></div><h1>Scanner Carte</h1><span class="pill" id="verTag" style="font-size:10px">v18</span>
   <span class="sub" id="hdrTotal"></span>
 </header>
 
@@ -199,6 +199,8 @@ td.r,th.r{text-align:right}
 </section>
 
 <!-- ============ SETTINGS ============ -->
+<section class="view" id="v-grade"></section>
+
 <section class="view" id="v-settings">
   <div class="card">
     <h2>Prezzi</h2>
@@ -242,6 +244,7 @@ td.r,th.r{text-align:right}
 <nav class="tabs">
   <button data-tab="scan" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="8" y="6" width="8" height="12" rx="1"/></svg>Scansiona</button>
   <button data-tab="albums"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/></svg>Album</button>
+  <button data-tab="grade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="m9.5 12 2 2 3.5-4"/></svg>Voto</button>
   <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Impostazioni</button>
 </nav>
 
@@ -252,6 +255,8 @@ td.r,th.r{text-align:right}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="cardfind.js?v=6"></script>
 <script src="fp2.js?v=6"></script>
+<script src="grade.js?v=4"></script>
+<script src="grade-ui.js?v=3"></script>
 <script>
 "use strict";
 /* ====================== CONFIG & STATE ====================== */
@@ -1785,7 +1790,7 @@ function renderAlbum(){
     const el=document.createElement("div"); el.className="tile";
     el.innerHTML=`<img loading="lazy" src="${img(e)}" alt="">${e.qty>1?`<span class="q">×${e.qty}</span>`:""}
       <div class="n">${flag(e.lang)} ${esc(e.name)}</div><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.setName)} #${esc(e.localId)}</div>
-      <div class="row" style="justify-content:space-between;gap:4px"><span class="v">${eur(entryValue(e))}</span><span class="pill">${e.graded?(e.grader||"PSA")+" "+e.graded:e.condition}${e.variant==="reverse"?" · RH":e.variant==="firstEdition"?" · 1ªEd":""}${/hyper rare/i.test(e.rarity||"")?" · GOLD":""}</span></div>`;
+      <div class="row" style="justify-content:space-between;gap:4px"><span class="v">${eur(entryValue(e))}</span><span class="pill">${e.graded?(e.grader||"PSA")+" "+e.graded:e.condition}${e.variant==="reverse"?" · RH":e.variant==="firstEdition"?" · 1ªEd":""}${/hyper rare/i.test(e.rarity||"")?" · GOLD":""}${e.pregrade&&!e.graded?" · stima "+esc(String(e.pregrade.score).replace(".",",")):""}</span></div>`;
     el.onclick=()=> e.manual ? openManual(e, a.id) : openCard(e.cardId, Object.assign({_album:a.id}, e), e.lang);
     g.appendChild(el);
   });
@@ -1912,6 +1917,43 @@ function show(tab){
   window.scrollTo(0,0);
 }
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
+
+/* ====================== PRE-GRADING (grade.js + grade-ui.js) ====================== */
+if(window.GradeUI){
+  try{ GradeUI.mount($("#v-grade")); }catch(e){ console.error(e); }
+  // "Collega a una carta": save the estimate on a card of an album and show what it would be worth
+  GradeUI.onLinkCard = r => {
+    if(!r || !r.final || typeof r.final.score!=="number") return;
+    const f=r.final, psa=String(Math.max(6, Math.min(10, Math.floor(f.psa))));
+    const all=state.albums.flatMap(a=>a.cards.map(c=>({a,c}))).filter(x=>!x.c.manual);
+    if(!all.length){ toast("Prima aggiungi la carta a un album"); return; }
+    openSheet(`<h2>A quale carta si riferisce?</h2><p class="small muted" style="margin-top:0">Voto stimato <b>${String(f.score).replace(".",",")}</b> · PSA ${f.psa} probabile. Scegli la carta dell'album: salvo la stima e ti mostro quanto varrebbe.</p>
+      <div class="list" id="linkList">${all.map((x,i)=>`<div class="item" data-i="${i}"><img loading="lazy" src="${img(x.c)}" alt=""><div style="min-width:0"><div class="t">${flag(x.c.lang)} ${esc(x.c.name)}</div><div class="small muted">${esc(x.c.setName)} #${esc(x.c.localId)} · ${esc(x.a.name)}</div></div><div class="p">›</div></div>`).join("")}</div>`);
+    document.querySelectorAll("#linkList .item").forEach(el=>el.onclick=()=>{
+      const {c}=all[+el.dataset.i];
+      c.pregrade={score:f.score, psa:f.psa, range:f.psaRange, sub:f.sub, at:Date.now()}; save();
+      if(f.psa<6){
+        openSheet(`<h2>${esc(c.name)}</h2><p class="small muted" style="margin-top:0">${esc(c.setName)} #${esc(c.localId)}</p>
+          <div class="stats"><div class="stat big"><div class="k">Voto stimato</div><div class="v">${String(f.score).replace(".",",")}</div></div></div>
+          <div class="note">Con un voto sotto il 6 la gradazione di solito non conviene: la carta gradata vale meno del costo per gradarla. Ho salvato la stima nell'album. Il voto è una stima dalle foto: decide solo la casa di gradazione.</div>
+          <div class="row" style="margin-top:12px"><button class="btn primary grow" onclick="closeSheet()">Fatto</button></div>`);
+        return;
+      }
+      const raw=pickPrice(c.cm,c.variant,state.settings.priceField), gc=curGrader(), g=gradedEstimates(raw,c.setId,gc), cost=gradeCost(gc);
+      const lo=String(Math.max(6,Math.min(10,Math.floor(f.psaRange?f.psaRange[0]:f.psa)))), hi=String(Math.max(6,Math.min(10,Math.floor(f.psaRange?f.psaRange[1]:f.psa))));
+      openSheet(`<h2>${esc(c.name)}</h2><p class="small muted" style="margin-top:0">${esc(c.setName)} #${esc(c.localId)}</p>
+        <div class="stats"><div class="stat big"><div class="k">Voto stimato</div><div class="v">${String(f.score).replace(".",",")}</div></div>
+        <div class="stat"><div class="k">Valore ora (raw)</div><div class="v">${eur(raw)}</div></div>
+        <div class="stat"><div class="k">Se prende ${gc} ${psa}</div><div class="v">${g?eur(g[psa]):"—"}</div></div></div>
+        ${g?`<table style="margin-top:10px"><tr><th>Esito</th><th class="r">Valore stimato</th><th class="r">Guadagno netto*</th></tr>
+          ${[...new Set([hi,psa,lo])].map(k=>{ const net=g[k]-raw-cost; return `<tr><td><b>${gc} ${k}</b></td><td class="r">${eur(g[k])}</td><td class="r ${net>0?"good":"bad"}">${net>0?"+":""}${eur(net)}</td></tr>`; }).join("")}</table>
+          <div class="note">* Valore gradato − valore raw − costo gradazione ${gc} (${eur(cost)}). ${(g[psa]-raw-cost)>0?"<b class='good'>Con questa stima la gradazione può convenire.</b>":"<b>Con questa stima la gradazione probabilmente non conviene.</b>"} Il voto è una stima dalle foto: decide solo la casa di gradazione.</div>`:`<p class="small muted">Manca il prezzo della carta per calcolare il valore gradato.</p>`}
+        <div class="row" style="margin-top:12px"><button class="btn primary grow" onclick="closeSheet()">Fatto</button></div>`);
+    });
+  };
+} else {
+  $("#v-grade").innerHTML='<div class="card">Pre-grading non disponibile in questo momento: chiudi e riapri l\'app.</div>';
+}
 renderHeader();
 getSets().catch(()=>{});
 if(diagOn) $("#diag").style.display="";
