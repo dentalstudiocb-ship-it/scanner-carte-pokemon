@@ -234,7 +234,7 @@
           ok = !!(f.fit && f.frac > 0.5 && f.fit.inl > 0.55 && Math.abs(f.fit.b) < 0.12);
         }
         L.push(ok ? lineOf(A, f) : [A, B]);
-        sides.push({ ok: ok && (p < 2 || wideOk[i]), weak: p === 2 && (!f.fit || Math.abs(f.contrast) < 4 || f.fit.rms > 1.5), width: f.width, contrast: f.contrast, rms: f.fit ? f.fit.rms : NaN, inl: f.fit ? f.fit.inl : 0 });
+        sides.push({ ok: ok && (p < 2 || wideOk[i]), weak: p === 2 && (!f.fit || Math.abs(f.contrast) < 4 || f.fit.rms > Math.max(3, cw * 0.004)), width: f.width, contrast: f.contrast, rms: f.fit ? f.fit.rms : NaN, inl: f.fit ? f.fit.inl : 0 });
       }
       var nq = [inter(L[3], L[0]), inter(L[0], L[1]), inter(L[1], L[2]), inter(L[2], L[3])];
       for (i = 0; i < 4; i++) if (nq[i] && dist(nq[i], q[i]) < cw * 0.16) q[i] = nq[i];
@@ -976,7 +976,7 @@
     if (ppm < 12) { prob(res, 'small', 'block', MSG_SMALL); return res; }
     if (ppm < 16) prob(res, 'small', 'warn', 'La carta è un po\' piccola nella foto: avvicinati per una misura più precisa.');
     var tilt = Math.max(top / bottom, bottom / top, left / right, right / left);
-    if (tilt > 1.08 || asp < 0.95 || asp > 1.06) prob(res, 'tilt', 'warn', 'La foto è presa di sbieco. Tieni il telefono parallelo alla carta, proprio sopra il centro.');
+    if (tilt > 1.22 || asp < 0.9 || asp > 1.12) prob(res, 'tilt', 'warn', 'La foto è presa molto di sbieco: la raddrizzo io, ma la misura è meno precisa. Meglio tenere il telefono sopra la carta.');
     var E = warpExt(img, q); T.warp = now();
     var HP = halfPlanes(E), Q = qualityStats(HP); T.quality = now();
     res.card = cropCard(E);
@@ -997,7 +997,7 @@
     else if (Q.blobMm2 > 150 || Q.blownFrac > 0.07) prob(res, 'glare', 'warn', 'C\'è un riflesso sulla carta: in quella zona non posso controllare la superficie.');
     var lowContrast = rq.sides.filter(function (s) { return !s.ok || s.weak; }).length;
     if (rq.sides.some(function (s) { return !s.ok; })) prob(res, 'nocard', 'block', 'Un lato della carta non si distingue dallo sfondo, quindi non posso misurarla bene. Mettila su un fondo scuro e tinta unita, senza ombre, e rifai la foto.');
-    else if (lowContrast >= 1) prob(res, 'nocard', 'warn', 'Il bordo della carta si distingue poco dallo sfondo. Usa un fondo scuro e tinta unita per una misura affidabile.');
+    else if (lowContrast >= 2) prob(res, 'nocard', 'warn', 'Il bordo della carta si distingue poco dallo sfondo: controlla le linee rosse con "Regola centratura".');
     // measurements
     var cen = measureCentering(E); T.center = now();
     var per = perimeterScan(E, { white: Q.p99, blurPx: (ewMm === ewMm ? ewMm : 0.1) * PPM, debug: opts.debugPerimeter, borderOk: side === 'back' || cen.method !== 'none' }); T.perim = now();
