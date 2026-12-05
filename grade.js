@@ -980,6 +980,7 @@
     var E = warpExt(img, q); T.warp = now();
     var HP = halfPlanes(E), Q = qualityStats(HP); T.quality = now();
     res.card = cropCard(E);
+    res.cardExt = { data: E.data, width: EW, height: EH };
     // blur: width of the card's own silhouette (source px -> mm) plus Laplacian sharpness at 10 px/mm
     var wd = rq.sides.map(function (s) { return s.width; }), wv = wd.filter(function (v) { return v === v; });
     var hz = [wd[0], wd[2]].filter(function (v) { return v === v; }), vt = [wd[1], wd[3]].filter(function (v) { return v === v; });
@@ -1030,6 +1031,28 @@
     if (f === null || f === undefined) return b; if (b === null || b === undefined) return f;
     var lo = Math.min(f, b), hi = Math.max(f, b), rlo = f <= b ? rf : rb, rhi = f <= b ? rb : rf;
     return r1(lo + (hi - lo) * clamp((1 - rlo) * rhi, 0, 0.8));
+  }
+  // Beckett (BGS) centering sub-grade from the two axes of one side (published BGS centering limits, simplified)
+  function bgsCenter(c, side) {
+    if (!c || !c.lr || !c.tb) return null;
+    var a = Math.max(c.lr[0], c.lr[1]), b = Math.max(c.tb[0], c.tb[1]), w = Math.max(a, b), o = Math.min(a, b);
+    if (side === 'back') return w <= 60.5 ? 10 : (w <= 70.5 ? 9 : (w <= 80.5 ? 8.5 : (w <= 90.5 ? 8 : (w <= 95.5 ? 7 : 6))));
+    if (w <= 51) return 10;
+    if (w <= 55.5 && o <= 51) return 9.5;
+    return w <= 55.5 ? 9 : (w <= 60.5 ? 8.5 : (w <= 65.5 ? 8 : (w <= 70.5 ? 7 : (w <= 75.5 ? 6 : (w <= 80.5 ? 5 : 4)))));
+  }
+  // BGS: four sub-grades in half points; the final grade is the lowest one, or half a point more when the other three are all higher
+  function bgsGrade(sub, F, B, cap) {
+    var half = function (v) { return v === null || v === undefined ? null : Math.max(1, Math.floor(v * 2 + 1e-6) / 2); };
+    var cf = F && F.centering.method !== 'none' ? bgsCenter(F.centering, 'front') : null, cb = B && B.centering.method !== 'none' ? bgsCenter(B.centering, 'back') : null;
+    var s = { centering: cf !== null && cb !== null ? Math.min(cf, cb) : (cf !== null ? cf : cb), corners: half(sub.corners), edges: half(sub.edges), surface: half(sub.surface) };
+    if (cap < 10 && s.surface !== null) s.surface = Math.min(s.surface, 9.5);
+    var v = ['centering', 'corners', 'edges', 'surface'].map(function (k) { return s[k]; }).filter(function (x) { return x !== null; });
+    if (!v.length) return { grade: null, sub: s };
+    var low = Math.min.apply(null, v), higher = v.filter(function (x) { return x >= low + 0.5; }).length;
+    var g = (v.length >= 4 && higher >= 3) ? low + 0.5 : low;
+    g = Math.min(g, cap < 9.5 ? 9 : (cap < 10 ? 9.5 : 10));
+    return { grade: g, sub: s };
   }
   function combine(front, back) {
     var F = front && front.ok ? front : null, B = back && back.ok ? back : null, reasons = [], conf = 0.85, k;
@@ -1100,7 +1123,7 @@
     conf = r2(clamp(conf, 0.05, 0.85));
     var down = conf >= 0.55 ? 1 : (conf >= 0.4 ? 2 : 3);
     var lo = Math.max(1, Math.floor(psa) - down), hi = Math.min(10, Math.ceil(cap), Math.ceil(psa) + 1);
-    return { score: score, psa: psa, psaRange: [lo, hi], sub: sub, limiting: lim, confidence: conf, reasons: reasons };
+    return { score: score, psa: psa, psaRange: [lo, hi], bgs: bgsGrade(sub, F, B, cap), sub: sub, limiting: lim, confidence: conf, reasons: reasons };
   }
 
   // ------------------------------------------------------------------ browser wrapper
@@ -1151,6 +1174,11 @@
       var cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
       var cx = cv.getContext('2d'), od = cx.createImageData(CW, CH); od.data.set(out.card.data); cx.putImageData(od, 0, 0);
       out.card = cv;
+      if (out.cardExt && out.cardExt.data) {
+        var ce = document.createElement('canvas'); ce.width = EW; ce.height = EH;
+        var cex = ce.getContext('2d'), oe = cex.createImageData(EW, EH); oe.data.set(out.cardExt.data); cex.putImageData(oe, 0, 0);
+        out.cardExt = ce;
+      }
     }
     out.findScore = found ? found.score : 0;
     return out;

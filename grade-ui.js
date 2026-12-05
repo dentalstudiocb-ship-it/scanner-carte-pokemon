@@ -74,6 +74,20 @@ var CSS = [
 ".gr-zoom .gr-zt{font-weight:700;font-size:14px}",
 ".gr-cap{font-size:13px;margin-top:10px}",
 ".gr-actions{display:flex;flex-direction:column;gap:10px}",
+".gr-center{position:fixed;inset:0;z-index:1000;background:var(--bg);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}",
+".gr-chead{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;flex:none}",
+".gr-cstage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000}",
+".gr-cbox{position:relative;touch-action:none;line-height:0;user-select:none;-webkit-user-select:none}",
+".gr-cbox>canvas{width:100%;height:100%;display:block}",
+".gr-cbox>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}",
+".gr-cpanel{flex:none;padding:8px 12px 10px;background:var(--panel);border-top:1px solid var(--line)}",
+".gr-crow{display:flex;align-items:center;gap:8px}",
+".gr-lwrap{flex:1;min-width:0;position:relative;line-height:0}",
+".gr-loupe{width:100%;height:auto;border-radius:8px;background:#000;touch-action:none;display:block}",
+".gr-cname{position:absolute;left:6px;top:6px;font-size:11px;font-weight:700;line-height:1.2;background:rgba(0,0,0,.6);padding:2px 6px;border-radius:6px}",
+".gr-nud{flex:none;width:46px;min-height:56px;padding:0;font-size:18px}",
+".gr-cread{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;margin:8px 0 4px}",
+".gr-cnote{position:absolute;left:12px;right:12px;top:56px;background:var(--panel2);border:1px solid var(--accent);border-radius:10px;padding:8px 10px;font-size:13px;z-index:2}",
 ".gr-actions .btn{width:100%;min-height:48px}"
 ].join("\n");
 
@@ -252,7 +266,7 @@ async function load(side, file) {
   var mine = st, d = st[side], token = ++d.token, src = null;
   function stale() { return st !== mine || d.token !== token; }
   freeCanvas(d.thumb);
-  if (d.result) freeCanvas(d.result.card);
+  if (d.result) { freeCanvas(d.result.card); freeCanvas(d.result.cardExt); }
   d.thumb = null; d.result = null; d.msgs = []; d.status = "busy";
   renderSlot(side); recompute();
   try {
@@ -332,6 +346,8 @@ function renderResult() {
       h("div", { "class": "grow" },
         h("div", { "class": "gr-psa", text: "PSA " + gradeTxt(F.psa) + " probabile" }),
         h("div", { "class": "muted small", text: range.length < 2 || lo === hi ? "intorno a PSA " + gradeTxt(F.psa) : "tra PSA " + lo + " e " + hi }),
+        (F.bgs && typeof F.bgs.grade === "number") ? h("div", { "class": "gr-psa", style: "margin-top:6px", text: "Beckett (BGS) " + gradeTxt(F.bgs.grade) + " probabile" }) : null,
+        (F.bgs && typeof F.bgs.grade === "number") ? h("div", { "class": "muted small", text: "voti BGS: " + [["centering", "centr."], ["corners", "angoli"], ["edges", "bordi"], ["surface", "superf."]].filter(function (p) { return typeof F.bgs.sub[p[0]] === "number"; }).map(function (p) { return p[1] + " " + gradeTxt(F.bgs.sub[p[0]]); }).join(" · ") }) : null,
         h("div", { "class": "gr-conf small", style: "color:" + confCol }, dots, h("span", { text: "Affidabilità " + confTxt })))));
   if (!both) {
     var miss = f ? "back" : "front";
@@ -432,6 +448,8 @@ function buildProof() {
   var cap = h("div", { "class": "gr-cap" });
   if (!measurable) cap.appendChild(h("div", { "class": "muted", text: "Centratura: non misurabile su questa carta" + (side === "front" ? " (non ha un bordo da confrontare)." : ".") }));
   else if (lr || tb) cap.appendChild(h("div", null, h("b", { text: "Centratura: " }), (lr ? "sinistra/destra " + lr[0] + "/" + lr[1] : "") + (lr && tb ? " · " : "") + (tb ? "sopra/sotto " + tb[0] + "/" + tb[1] : "")));
+  if (cen.method === "manual") cap.appendChild(h("div", { "class": "muted small", text: "Centratura messa a mano." }));
+  if (R.cardExt) cap.appendChild(h("button", { type: "button", "class": "btn small", style: "margin:8px 0 2px;min-height:40px", text: measurable ? "Regola la centratura" : "Metti la centratura a mano", onclick: function () { openCenter(side); } }));
   cap.appendChild(h("div", { "class": "muted small", style: "margin-top:4px", text: items.length ? "Tocca un riquadro per vederlo ingrandito." : "Nessun segno evidente trovato su questo lato." }));
   card.appendChild(cap);
 
@@ -472,7 +490,7 @@ function showZoom() {
 
 /* ---------- reset ---------- */
 function releaseAll() {
-  SIDES.forEach(function (x) { var d = st[x]; d.token++; freeCanvas(d.thumb); if (d.result) freeCanvas(d.result.card); d.thumb = null; d.result = null; });
+  SIDES.forEach(function (x) { var d = st[x]; d.token++; freeCanvas(d.thumb); if (d.result) { freeCanvas(d.result.card); freeCanvas(d.result.cardExt); } d.thumb = null; d.result = null; });
   if (els.zoom) freeCanvas(els.zoom.querySelector("canvas"));
 }
 function reset() {
@@ -483,6 +501,195 @@ function reset() {
   SIDES.forEach(renderSlot);
   els.result.textContent = "";
   if (root.getBoundingClientRect().top < 0 && root.scrollIntoView) root.scrollIntoView({ block: "start" });
+}
+
+
+/* ---------- centering editor: 8 draggable lines (card edge + printed frame), starting from the automatic measure ---------- */
+var LINE_NAME = { oL: "Bordo carta · sinistra", oR: "Bordo carta · destra", oT: "Bordo carta · sopra", oB: "Bordo carta · sotto",
+  iL: "Cornice · sinistra", iR: "Cornice · destra", iT: "Cornice · sopra", iB: "Cornice · sotto" };
+var LINE_KEYS = ["oL", "oR", "oT", "oB", "iL", "iR", "iT", "iB"];
+function isVert(k) { return k.charAt(1) === "L" || k.charAt(1) === "R"; }
+function autoLines(R, cen) {
+  var core = engine()._core, MG = core.MARGIN, CW = core.CW, CH = core.CH, P = 20;
+  var L = { oL: MG, oR: MG + CW, oT: MG, oB: MG + CH };
+  if (cen && cen.method && cen.method !== "none" && cen.inner && cen.borders) {
+    var n = cen.inner, b = cen.borders;
+    L.iL = MG + n.x; L.iR = MG + n.x + n.w; L.iT = MG + n.y; L.iB = MG + n.y + n.h;
+    L.oL = L.iL - b.left * P; L.oR = L.iR + b.right * P; L.oT = L.iT - b.top * P; L.oB = L.iB + b.bottom * P;
+    L.auto = true;
+  } else { // nothing found (full art, borderless): start from a typical frame, the user moves it
+    var d = R.side === "back" ? 4.6 * P : 3 * P;
+    L.iL = L.oL + d; L.iR = L.oR - d; L.iT = L.oT + d; L.iB = L.oB - d; L.auto = false;
+  }
+  return L;
+}
+function linesToCentering(L, side) {
+  var core = engine()._core, MG = core.MARGIN, P = 20, r1 = function (v) { return Math.round(v * 10) / 10; }, r2 = function (v) { return Math.round(v * 100) / 100; };
+  var l = Math.max(1, L.iL - L.oL), r = Math.max(1, L.oR - L.iR), t = Math.max(1, L.iT - L.oT), b = Math.max(1, L.oB - L.iB);
+  var a = r1(100 * l / (l + r)), a2 = r1(100 * t / (t + b));
+  var worst = Math.max(a, r1(100 - a), a2, r1(100 - a2));
+  return { lr: [a, r1(100 - a)], tb: [a2, r1(100 - a2)], worst: worst,
+    borders: { left: r2(l / P), right: r2(r / P), top: r2(t / P), bottom: r2(b / P) },
+    inner: { x: Math.round(L.iL - MG), y: Math.round(L.iT - MG), w: Math.round(L.iR - L.iL), h: Math.round(L.iB - L.iT) },
+    method: "manual", confidence: 1, score: core.centerScore(worst, side) };
+}
+function psaMax(worst, side) {
+  var T = side === "back" ? [[75, 10], [90, 9]] : [[55, 10], [60, 9], [65, 8], [70, 7], [80, 6]];
+  for (var i = 0; i < T.length; i++) if (worst <= T[i][0] + 0.05) return T[i][1];
+  return side === "back" ? 8 : 5;
+}
+function bgsMax(c, side) { // same limits as the engine's Beckett centering sub-grade
+  var a = Math.max(c.lr[0], c.lr[1]), b = Math.max(c.tb[0], c.tb[1]), w = Math.max(a, b), o = Math.min(a, b);
+  if (side === "back") return w <= 60.5 ? 10 : (w <= 70.5 ? 9 : (w <= 80.5 ? 8.5 : (w <= 90.5 ? 8 : (w <= 95.5 ? 7 : 6))));
+  if (w <= 51) return 10;
+  if (w <= 55.5 && o <= 51) return 9.5;
+  return w <= 55.5 ? 9 : (w <= 60.5 ? 8.5 : (w <= 65.5 ? 8 : (w <= 70.5 ? 7 : (w <= 75.5 ? 6 : (w <= 80.5 ? 5 : 4)))));
+}
+function openCenter(side) {
+  var R = st[side].result, eng = engine();
+  if (!R || !R.cardExt || !eng || !eng._core) return;
+  if (!R.centeringAuto) R.centeringAuto = R.centering;
+  var src = R.cardExt, EW = src.width, EH = src.height;
+  var L = R.manualLines ? JSON.parse(JSON.stringify(R.manualLines)) : autoLines(R, R.centering);
+  var sel = "iL", lastPos = { x: EW / 2, y: EH / 2 }, drag = null;
+
+  var svg = s("svg", { viewBox: "0 0 " + EW + " " + EH, preserveAspectRatio: "none" });
+  var lineEl = {};
+  LINE_KEYS.forEach(function (k) {
+    lineEl[k] = s("line", { "vector-effect": "non-scaling-stroke" });
+    svg.appendChild(lineEl[k]);
+  });
+  var view = h("canvas"); view.width = Math.round(EW / 2); view.height = Math.round(EH / 2);
+  view.getContext("2d").drawImage(src, 0, 0, view.width, view.height);
+  var box = h("div", { "class": "gr-cbox" }, view, svg);
+  var stage = h("div", { "class": "gr-cstage" }, box);
+  var loupe = h("canvas", { "class": "gr-loupe" }); loupe.width = 660; loupe.height = 220;
+  var nameEl = h("div", { "class": "gr-cname" });
+  var readEl = h("div", { "class": "gr-cread" });
+  var hint = h("div", { "class": "muted small", text: "Tocca una linea e trascinala. Le rosse vanno sul bordo della carta, le azzurre sulla cornice stampata. Per i ritocchi fini trascina sulla lente o usa le frecce." });
+  function nudge(d) { return function () { move(sel, L[sel] + d); }; }
+  var bMinus = h("button", { type: "button", "class": "btn gr-nud", "aria-label": "Sposta indietro", onclick: nudge(-1) });
+  var bPlus = h("button", { type: "button", "class": "btn gr-nud", "aria-label": "Sposta avanti", onclick: nudge(1) });
+  var ov = h("div", { "class": "gr-center", role: "dialog", "aria-label": "Regola la centratura" },
+    h("div", { "class": "gr-chead" },
+      h("b", { text: "Centratura · " + LAB[side] }),
+      h("button", { type: "button", "class": "btn small", text: "Annulla", onclick: close })),
+    stage,
+    h("div", { "class": "gr-cpanel" },
+      h("div", { "class": "gr-crow" }, bMinus, h("div", { "class": "gr-lwrap" }, loupe, nameEl), bPlus),
+      readEl, hint,
+      h("div", { "class": "row", style: "gap:8px;margin-top:8px" },
+        h("button", { type: "button", "class": "btn grow", text: "Automatico", onclick: function () { L = autoLines(R, R.centeringAuto); draw(); if (!L.auto) toastLocal("Su questa carta non trovo la cornice da solo: mettila tu."); } }),
+        h("button", { type: "button", "class": "btn primary grow", text: "Usa queste misure", onclick: save }))));
+  var note = h("div", { "class": "gr-cnote" }); note.hidden = true; ov.appendChild(note);
+  function toastLocal(t) { note.textContent = t; note.hidden = false; setTimeout(function () { note.hidden = true; }, 3200); }
+
+  function clampLine(k, v) {
+    var g = 4;
+    if (k === "oL") return Math.max(0, Math.min(v, L.iL - g));
+    if (k === "iL") return Math.max(L.oL + g, Math.min(v, L.iR - g));
+    if (k === "iR") return Math.max(L.iL + g, Math.min(v, L.oR - g));
+    if (k === "oR") return Math.max(L.iR + g, Math.min(v, EW));
+    if (k === "oT") return Math.max(0, Math.min(v, L.iT - g));
+    if (k === "iT") return Math.max(L.oT + g, Math.min(v, L.iB - g));
+    if (k === "iB") return Math.max(L.iT + g, Math.min(v, L.oB - g));
+    return Math.max(L.iB + g, Math.min(v, EH));
+  }
+  function move(k, v) { L[k] = clampLine(k, v); L.auto = false; draw(); }
+  function draw() {
+    LINE_KEYS.forEach(function (k) {
+      var e = lineEl[k], v = L[k], outer = k.charAt(0) === "o", on = k === sel;
+      if (isVert(k)) { e.setAttribute("x1", v); e.setAttribute("x2", v); e.setAttribute("y1", 0); e.setAttribute("y2", EH); }
+      else { e.setAttribute("y1", v); e.setAttribute("y2", v); e.setAttribute("x1", 0); e.setAttribute("x2", EW); }
+      e.setAttribute("stroke", on ? "#fff" : (outer ? "#ff5a5a" : "#5ee0ff"));
+      e.style.strokeWidth = on ? "2.5px" : "1.5px";
+    });
+    var v = isVert(sel);
+    bMinus.textContent = v ? "◀" : "▲"; bPlus.textContent = v ? "▶" : "▼";
+    nameEl.textContent = LINE_NAME[sel];
+    nameEl.style.color = sel.charAt(0) === "o" ? "#ff8a8a" : "#5ee0ff";
+    // loupe: 1 photo pixel = 1 loupe pixel, centred on the selected line
+    var g = loupe.getContext("2d"), W = loupe.width, H = loupe.height;
+    var cx = v ? L[sel] : lastPos.x, cy = v ? lastPos.y : L[sel];
+    cx = Math.max(0, Math.min(EW, cx)); cy = Math.max(0, Math.min(EH, cy));
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    g.imageSmoothingEnabled = false;
+    var Z = 2, sw = W / Z, sh = H / Z;
+    g.drawImage(src, cx - sw / 2, cy - sh / 2, sw, sh, 0, 0, W, H);
+    g.strokeStyle = sel.charAt(0) === "o" ? "#ff5a5a" : "#5ee0ff"; g.lineWidth = 1.5; g.beginPath();
+    if (v) { g.moveTo(W / 2, 0); g.lineTo(W / 2, H); } else { g.moveTo(0, H / 2); g.lineTo(W, H / 2); }
+    g.stroke();
+    var c = linesToCentering(L, side), f = function (x) { return String(x).replace(".", ","); };
+    readEl.textContent = "";
+    readEl.appendChild(h("div", null, h("span", { "class": "muted", text: "Sinistra / destra " }), h("b", { text: f(c.lr[0]) + " / " + f(c.lr[1]) })));
+    readEl.appendChild(h("div", null, h("span", { "class": "muted", text: "Sopra / sotto " }), h("b", { text: f(c.tb[0]) + " / " + f(c.tb[1]) })));
+    readEl.appendChild(h("div", { style: "color:" + col(c.score) }, h("b", { text: "Centratura " + num(c.score) }), " · fino a PSA " + psaMax(c.worst, side) + " · BGS " + gradeTxt(bgsMax(c, side))));
+  }
+  function pt(ev) {
+    var r = box.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / r.width * EW, y: (ev.clientY - r.top) / r.height * EH, k: EW / r.width };
+  }
+  box.addEventListener("pointerdown", function (ev) {
+    var p = pt(ev), best = null, bd = 1e9;
+    LINE_KEYS.forEach(function (k) {
+      var d = Math.abs((isVert(k) ? p.x : p.y) - L[k]) / p.k; // distance in screen px
+      if (k === sel) d -= 6;
+      if (d < bd) { bd = d; best = k; }
+    });
+    if (bd > 34) return;
+    sel = best; lastPos = { x: p.x, y: p.y };
+    drag = { start: isVert(sel) ? p.x : p.y, v0: L[sel] };
+    try { box.setPointerCapture(ev.pointerId); } catch (e) {}
+    ev.preventDefault(); draw();
+  });
+  box.addEventListener("pointermove", function (ev) {
+    if (!drag) return;
+    var p = pt(ev); lastPos = { x: p.x, y: p.y };
+    move(sel, drag.v0 + (isVert(sel) ? p.x : p.y) - drag.start);
+    ev.preventDefault();
+  });
+  function end() { drag = null; }
+  box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+  // fine drag on the loupe: the picture slides under the fixed line
+  var ld = null;
+  loupe.addEventListener("pointerdown", function (ev) { ld = { p: isVert(sel) ? ev.clientX : ev.clientY, v0: L[sel] }; try { loupe.setPointerCapture(ev.pointerId); } catch (e) {} ev.preventDefault(); });
+  loupe.addEventListener("pointermove", function (ev) {
+    if (!ld) return;
+    var k = loupe.width / loupe.getBoundingClientRect().width / 2; // loupe px -> photo px
+    move(sel, ld.v0 - ((isVert(sel) ? ev.clientX : ev.clientY) - ld.p) * k);
+    ev.preventDefault();
+  });
+  function lend() { ld = null; }
+  loupe.addEventListener("pointerup", lend); loupe.addEventListener("pointercancel", lend);
+
+  function fit() {
+    var r = stage.getBoundingClientRect(), k = Math.min((r.width - 8) / EW, (r.height - 8) / EH);
+    if (!(k > 0)) k = 0.25;
+    box.style.width = Math.floor(EW * k) + "px"; box.style.height = Math.floor(EH * k) + "px";
+  }
+  function close() {
+    window.removeEventListener("resize", fit);
+    freeCanvas(view); freeCanvas(loupe);
+    if (ov.parentNode) ov.parentNode.removeChild(ov);
+    document.documentElement.style.overflow = prevOv;
+  }
+  function save() {
+    var c = linesToCentering(L, side);
+    if (L.auto && R.centeringAuto && R.centeringAuto.method !== "none") { // untouched automatic lines: keep the automatic measure
+      R.centering = R.centeringAuto; R.manualLines = null;
+      R.sub.centering = eng._core.centerScore(R.centering.worst, side);
+    } else {
+      R.manualLines = JSON.parse(JSON.stringify(L));
+      R.centering = { lr: c.lr, tb: c.tb, borders: c.borders, inner: c.inner, method: "manual", confidence: 1, worst: c.worst };
+      R.sub.centering = c.score;
+    }
+    close(); recompute();
+  }
+  var prevOv = document.documentElement.style.overflow;
+  document.documentElement.style.overflow = "hidden";
+  document.body.appendChild(ov);
+  window.addEventListener("resize", fit);
+  fit(); draw();
 }
 
 var api = { mount: mount, reset: reset, last: null };
