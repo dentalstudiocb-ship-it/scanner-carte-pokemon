@@ -198,7 +198,7 @@ function mount(el) {
 
   var top = h("div", { "class": "card" },
     h("h2", { text: "Pre-grading" }),
-    h("p", { "class": "muted small", style: "margin:0 0 12px", text: "Fotografa la carta davanti e dietro: ti dico che voto potrebbe prendere, prima di pagare la gradazione." }));
+    h("p", { "class": "muted small", style: "margin:0 0 12px", text: "Fotografa la carta davanti e dietro: ti dico che voto potrebbe prendere (PSA e Beckett). Dopo ogni foto compare il tasto della centratura: le linee le mette l'app, e tu puoi spostarle a mano." }));
   var slots = h("div", { "class": "gr-slots" });
   SIDES.forEach(function (side) { slots.appendChild(buildSlot(side)); });
   top.appendChild(slots);
@@ -257,6 +257,11 @@ function renderSlot(side) {
   o.drop.classList.add("gr-" + worst);
   if (worst === "ok") o.msgs.appendChild(h("div", { "class": "gr-msg gr-ok", text: "✓ Foto letta bene" }));
   if (worst === "block") { o.redo.textContent = "Rifai la foto"; o.redo.className = "btn small primary gr-redo"; }
+  if (d.result && d.result.cardExt) {
+    var man = d.result.centering && d.result.centering.method === "manual", none = !d.result.centering || d.result.centering.method === "none";
+    o.msgs.appendChild(h("button", { type: "button", "class": "btn small primary", style: "width:100%;min-height:40px;margin-top:2px",
+      text: none ? "Metti la centratura" : (man ? "Centratura (a mano)" : "Regola centratura"), onclick: function () { openCenter(side); } }));
+  }
 }
 
 /* ---------- flow ---------- */
@@ -683,7 +688,7 @@ function openCenter(side) {
       R.centering = { lr: c.lr, tb: c.tb, borders: c.borders, inner: c.inner, method: "manual", confidence: 1, worst: c.worst };
       R.sub.centering = c.score;
     }
-    close(); recompute();
+    close(); renderSlot(side); recompute();
   }
   var prevOv = document.documentElement.style.overflow;
   document.documentElement.style.overflow = "hidden";
